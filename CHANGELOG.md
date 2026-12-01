@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TBT_SVID`, `ThunderboltCableModeVdo` and `ThunderboltDeviceModeVdo` for the Thunderbolt 3 Alt Mode, with the
   field positions of the Linux kernel's `typec_tbt.h` (the modes are defined by USB4, not USB PD).
 - `PD_SID`, `DPTC_SID` and `DisplayPortCommand`.
+- DisplayPort Alt Mode objects with typed fields (positions from the Linux kernel's `typec_dp.h`):
+  `DisplayPortCapabilities` gained the port capability, cable type, UHBR13.5 and DPAM 2.1 fields, and
+  `DisplayPortStatus` and `DisplayPortConfigure` are new; `pin_assignments` turns a mask into letters.
+- `Extended::SourceCapabilitiesExtended` carries the 25-byte SCEDB (PD 3.2 Sec. 6.5.1), `Extended::Status` the
+  Status payload with `port()` (SDB) and `cable_plug()` (SPDB) views (Sec. 6.5.2), and `Extended::PpsStatus` the
+  PPSSDB (Sec. 6.5.10). `Data::Revision` carries the RMDO (Sec. 6.4.12).
 - `PassiveCableVdo::assumed_max_vbus_current`, which counts a reserved current code as the 3 A every USB Type-C
   cable carries.
 - `Extended::GetManufacturerInfo` and `Extended::ManufacturerInfo` (PD 3.2 Sec. 6.5.6 and 6.5.7) are parsed and

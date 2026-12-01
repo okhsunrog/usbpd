@@ -7,6 +7,8 @@ pub mod chunked;
 pub mod epr;
 pub mod extended_control;
 pub mod manufacturer_info;
+pub mod source_capabilities_extended;
+pub mod status;
 use byteorder::{ByteOrder, LittleEndian};
 #[cfg(feature = "epr")]
 use heapless::Vec;
@@ -26,8 +28,12 @@ pub const MAX_EXTENDED_MSG_CHUNK_LEN: usize = 26;
 #[allow(unused)]
 // TODO: Add missing types per PD 3.2 Sec. 6.5 and Tab. 6.53.
 pub enum Extended {
-    /// Extended source capabilities.
-    SourceCapabilitiesExtended,
+    /// Extended source capabilities, per PD 3.2 Sec. 6.5.1.
+    SourceCapabilitiesExtended(source_capabilities_extended::SourceCapabilitiesExtended),
+    /// Status of a port or cable plug, per PD 3.2 Sec. 6.5.2.
+    Status(status::Status),
+    /// Status of a PPS source, per PD 3.2 Sec. 6.5.10.
+    PpsStatus(status::PpsStatus),
     /// Extended control message payload.
     ExtendedControl(extended_control::ExtendedControl),
     /// Request for manufacturer information, per PD 3.2 Sec. 6.5.6.
@@ -48,7 +54,11 @@ impl Extended {
     /// Size of the extended payload in bytes.
     pub fn data_size(&self) -> u16 {
         match self {
-            Self::SourceCapabilitiesExtended => 0,
+            Self::SourceCapabilitiesExtended(_) => {
+                source_capabilities_extended::SourceCapabilitiesExtended::SIZE as u16
+            }
+            Self::Status(status) => status.as_bytes().len() as u16,
+            Self::PpsStatus(_) => status::PpsStatus::SIZE as u16,
             Self::ExtendedControl(_payload) => 2,
             Self::GetManufacturerInfo(_) => manufacturer_info::GetManufacturerInfo::SIZE as u16,
             Self::ManufacturerInfo(info) => info.data_size() as u16,
@@ -64,7 +74,9 @@ impl Extended {
     pub fn to_bytes(&self, payload: &mut [u8]) -> usize {
         match self {
             Self::Unknown => 0,
-            Self::SourceCapabilitiesExtended => unimplemented!(),
+            Self::SourceCapabilitiesExtended(caps) => caps.to_bytes(payload),
+            Self::Status(status) => status.to_bytes(payload),
+            Self::PpsStatus(status) => status.to_bytes(payload),
             Self::ExtendedControl(control) => control.to_bytes(payload),
             Self::GetManufacturerInfo(request) => request.to_bytes(payload),
             Self::ManufacturerInfo(info) => info.to_bytes(payload),

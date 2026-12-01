@@ -137,6 +137,17 @@ impl Message {
                     extended::Extended::Unknown
                 }
             }
+            header::ExtendedMessageType::SourceCapabilitiesExtended => {
+                extended::source_capabilities_extended::SourceCapabilitiesExtended::from_bytes(payload).map_or(
+                    extended::Extended::Unknown,
+                    extended::Extended::SourceCapabilitiesExtended,
+                )
+            }
+            header::ExtendedMessageType::Status => {
+                extended::Extended::Status(extended::status::Status::from_bytes(payload))
+            }
+            header::ExtendedMessageType::PpsStatus => extended::status::PpsStatus::from_bytes(payload)
+                .map_or(extended::Extended::Unknown, extended::Extended::PpsStatus),
             header::ExtendedMessageType::GetManufacturerInfo => {
                 extended::manufacturer_info::GetManufacturerInfo::from_bytes(payload)
                     .map_or(extended::Extended::Unknown, extended::Extended::GetManufacturerInfo)

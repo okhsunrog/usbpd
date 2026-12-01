@@ -25,6 +25,8 @@ pub mod vendor_defined;
 #[allow(missing_docs)]
 pub mod request;
 
+pub mod revision;
+
 /// Determine the kind of PDO.
 pub trait PdoKind {
     /// Determine the kind of PDO at a given object position.
@@ -63,6 +65,8 @@ pub enum Data {
     // TODO: Add DevicePolicyManager callback to allow applications to handle
     // vendor-specific messages.
     VendorDefined((vendor_defined::VdmHeader, Vec<u32, 7>)),
+    /// The highest revision a port supports, per PD 3.2 Sec. 6.4.12.
+    Revision(revision::RevisionDataObject),
     /// Unknown data type.
     Unknown,
 }
@@ -137,6 +141,13 @@ impl Data {
                     Data::EprMode(epr_mode::EprModeDataObject(LittleEndian::read_u32(payload)))
                 }
             }
+            DataMessageType::Revision => {
+                if len < PDO_SIZE {
+                    Data::Unknown
+                } else {
+                    Data::Revision(revision::RevisionDataObject(LittleEndian::read_u32(payload)))
+                }
+            }
             DataMessageType::VendorDefined => {
                 // The VDM header, then up to six VDOs (PD 3.2 Sec. 6.4.4).
                 let num_objects = message.header.num_objects();
@@ -179,6 +190,10 @@ impl Data {
             #[cfg(feature = "epr")]
             Self::EprMode(epr_mode::EprModeDataObject(data_object)) => {
                 LittleEndian::write_u32(payload, *data_object);
+                PDO_SIZE
+            }
+            Self::Revision(revision) => {
+                LittleEndian::write_u32(payload, revision.0);
                 PDO_SIZE
             }
             Self::VendorDefined((header, vdos)) => {
