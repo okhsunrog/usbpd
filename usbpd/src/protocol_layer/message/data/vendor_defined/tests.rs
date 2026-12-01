@@ -663,6 +663,14 @@ fn displayport_objects() {
         "CE"
     );
     assert_eq!(caps.cable_type(), DisplayPortCableType::Passive);
+    assert_eq!(caps.effective_ufp_d_pins(), 0b1_0100);
+    // An adapter with a captive plug lists its UFP_D pins in the DFP_D field.
+    let adapter = DisplayPortCapabilities(0x0000_0C05);
+    assert!(!adapter.receptacle_indication());
+    assert_eq!(
+        pin_assignments(adapter.effective_ufp_d_pins()).collect::<heapless::String<6>>(),
+        "CD"
+    );
 
     let status = DisplayPortStatus(0x0000_009A);
     assert_eq!(status.connection(), DisplayPortConnection::UfpD);
