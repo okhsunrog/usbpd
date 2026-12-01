@@ -368,6 +368,8 @@ pub enum DiscoverIdentityError {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DiscoverIdentityAck {
+    /// Who answered, which decides how the ID Header's product type reads.
+    pub responder: IdentityResponder,
     /// The structured VDM header.
     pub header: VdmHeaderStructured,
     /// ID Header VDO.
@@ -438,6 +440,7 @@ impl DiscoverIdentityAck {
         };
 
         Ok(Self {
+            responder,
             header,
             id_header,
             cert_stat: CertStatVdo(*cert_stat),
