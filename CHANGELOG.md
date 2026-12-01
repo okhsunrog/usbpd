@@ -7,9 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `vendor_defined::DiscoverIdentityAck` decodes a Discover Identity ACK (PD 3.2 Sec. 6.4.4.3.1) from a port
+  partner on SOP or a cable plug or VPD on SOP'/SOP'' (`IdentityResponder`), with the product type VDOs the ID
+  Header announces (`ProductTypeVdos`), and encodes it back with `vdos()` and `to_data()`.
+- Typed product type VDOs: `PassiveCableVdo`, `ActiveCableVdo1`, `ActiveCableVdo2`, `VpdVdo` and `DfpVdo`, with
+  their field enums (`CableAssembly`, `CableLatency`, `MaxVbusVoltage`, `VbusCurrentHandling`, cable termination
+  types, `U3CldPower`, …). `effective_max_vbus_voltage` applies the rule that the deprecated 30 V and 40 V codes
+  mean 20 V.
+- `IdHeaderVdo::product_type_cable_plug`, the SOP' reading of the ID Header's product type bits.
+- `PD_SID`, `DPTC_SID` and `DisplayPortCommand`.
+- `Data::VendorDefined` can be serialized with `Data::to_bytes`.
+
 ### Changed
 
 - Updated `uom-ng` to 0.40. Applications that pass quantities to or from `usbpd` should use the same 0.40.x dependency.
+- Breaking: decoding vendor defined messages never panics. Enums read from VDM fields gained a `Reserved(u8)`
+  variant (or a `Legacy`/`Reserved` variant for `ConnectorType`), and `VdmCommand` gained `SvidSpecific(u8)`, which
+  replaces `DisplayPortStatus` and `DisplayPortConfig` (see `DisplayPortCommand`).
+- Breaking: the identity VDO types follow Rust naming and have documented fields: `VdmIdentityHeader` is now
+  `IdHeaderVdo`, `CertStatVDO` is `CertStatVdo`, `ProductVDO` is `ProductVdo`, `UFPTypeVDO` is `UfpVdo`,
+  `USBHighestSpeed` is `UsbHighestSpeed`, `SopProductTypeUfp`/`SopProductTypeDfp` are
+  `UfpProductType`/`DfpProductType`, and `UFPVDOVersion` is replaced by `UfpVdo::VERSION_1_3`. Their fields are typed
+  (`vdm_version_major`, `vdm_version_minor`, `usb_highest_speed`, `vconn_power`, …).
+- `VendorDataObject` covers every identity VDO.
+
+### Fixed
+
+- The ID Header of a cable plug no longer panics on an active cable or VPD, or on the legacy connector type 00b
+  that real cables send.
+- The UFP VDO's VBUS Required bit is inverted in the specification (0 = required); it is now `vbus_not_required`.
+- A `Vendor_Defined` message only carries the data objects its header counts.
 
 ## [3.1.0] — `usbpd`
 
