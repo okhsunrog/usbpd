@@ -539,7 +539,9 @@ fn every_field_value_decodes_without_panicking() {
                 ),
             );
             let _ = format!(
-                "{:?}{:?}{:?}{:?}",
+                "{:?}{:?}{:?}{:?}{:?}{:?}",
+                DisplayPortStatus(raw),
+                DisplayPortConfigure(raw),
                 ThunderboltCableModeVdo(raw),
                 ThunderboltDeviceModeVdo(raw),
                 DiscoverSvidsAck::parse(VdmHeader::from(raw), &[raw; 6]),
@@ -647,4 +649,33 @@ fn thunderbolt_cable_mode() {
             .with_command(VdmCommand::DiscoverModes),
     );
     assert_eq!(DiscoverModesAck::parse(dp, &[1, 2]).unwrap().modes(), &[1, 2]);
+}
+
+#[test]
+fn displayport_objects() {
+    // A monitor: UFP_D on a receptacle with pin assignments C and E.
+    let caps = DisplayPortCapabilities(0x0014_0045);
+    assert_eq!(caps.capability(), DisplayPortCapability::UfpD);
+    assert!(caps.receptacle_indication());
+    assert_eq!(caps.signaling_rate(), 0b0001);
+    assert_eq!(
+        pin_assignments(caps.ufp_d_pin_assignments()).collect::<heapless::String<6>>(),
+        "CE"
+    );
+    assert_eq!(caps.cable_type(), DisplayPortCableType::Passive);
+
+    let status = DisplayPortStatus(0x0000_009A);
+    assert_eq!(status.connection(), DisplayPortConnection::UfpD);
+    assert!(status.enabled() && status.multi_function_preferred() && status.hpd_high());
+    assert!(!status.irq_hpd() && !status.power_low());
+
+    let configure = DisplayPortConfigure(0)
+        .with_configuration(DisplayPortConfiguration::UfpUAsUfpD)
+        .with_signaling_rate(1)
+        .with_pin_assignment(1 << 3);
+    assert_eq!(configure.0, 0x0000_0806);
+    assert_eq!(
+        pin_assignments(configure.pin_assignment()).collect::<heapless::String<6>>(),
+        "D"
+    );
 }
