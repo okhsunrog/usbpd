@@ -8,6 +8,8 @@ use super::{
     VdmHeaderStructured, VdmVersionMajor, VdmVersionMinor, VpdVdo,
 };
 use crate::protocol_layer::message::data::Data;
+use crate::protocol_layer::message::header::SpecificationRevision;
+use crate::protocol_layer::message::{Message, Payload};
 use crate::units::Power;
 
 wire_enum! {
@@ -357,7 +359,7 @@ pub enum ProductTypeVdos {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum UnsupportedLayout {
-    /// The ACK uses Structured VDM version 1.0 (PD 2.0) or a reserved version.
+    /// The ACK uses a reserved Structured VDM version.
     StructuredVdmVersion {
         /// Structured VDM Version (Major).
         major: VdmVersionMajor,
@@ -366,6 +368,9 @@ pub enum UnsupportedLayout {
     },
     /// The VDO's version field holds a version whose layout is not known.
     VdoVersion(u8),
+    /// The message header names USB PD 1.0 or 2.0 (raw Specification
+    /// Revision code); PD 2.0 cable VDOs place other fields in the same bits.
+    SpecificationRevision(u8),
 }
 
 /// Up to three VDOs, kept as sent.
@@ -411,6 +416,12 @@ pub enum DiscoverIdentityError {
     /// Fewer than the three identity VDOs (ID Header, Cert Stat, Product).
     #[error("{0} VDOs, an ACK needs at least 3")]
     TooFewVdos(usize),
+    /// The message is not a `Vendor_Defined` data message.
+    #[error("not a Vendor_Defined message")]
+    NotVendorDefined,
+    /// The message header carries a reserved Specification Revision.
+    #[error("reserved specification revision {0}")]
+    ReservedSpecificationRevision(u8),
     /// The ID Header announces product type VDOs that the message lacks,
     /// such as an Active Cable VDO 2 or a DRD's DFP VDO.
     #[error("product type VDO missing")]
@@ -440,12 +451,20 @@ impl DiscoverIdentityAck {
     /// Decode a Discover Identity ACK from a VDM header and the VDOs after it,
     /// as carried by [`Data::VendorDefined`](crate::protocol_layer::message::data::Data::VendorDefined).
     ///
-    /// The product type VDOs are decoded only in the layouts PD 3.x defines:
-    /// Structured VDM version 2.0 or 2.1, and a VDO version listed on the
-    /// VDO's type (`SUPPORTED_VERSIONS`). Otherwise they are kept as
-    /// [`ProductTypeVdos::Unsupported`]. VDOs beyond those the product type
-    /// defines are ignored, as the specification requires.
-    pub fn parse(responder: IdentityResponder, header: VdmHeader, vdos: &[u32]) -> Result<Self, DiscoverIdentityError> {
+    /// `revision` is the Specification Revision of the message header. The
+    /// product type VDOs are decoded only in the layouts PD 3.x defines: a
+    /// PD 3.x message with Structured VDM version 2.0, 2.1 or 1.0, and a VDO
+    /// version listed on the VDO's type (`SUPPORTED_VERSIONS`). A PD 3.x
+    /// cable plug answers a Structured VDM 1.0 request in version 1.0 but
+    /// keeps its PD 3.x VDOs. Anything else, such as a PD 2.0 cable, is kept
+    /// as [`ProductTypeVdos::Unsupported`]. VDOs beyond those the product
+    /// type defines are ignored, as the specification requires.
+    pub fn parse(
+        responder: IdentityResponder,
+        revision: SpecificationRevision,
+        header: VdmHeader,
+        vdos: &[u32],
+    ) -> Result<Self, DiscoverIdentityError> {
         let VdmHeader::Structured(header) = header else {
             return Err(DiscoverIdentityError::Unstructured);
         };
@@ -462,7 +481,8 @@ impl DiscoverIdentityAck {
             return Err(DiscoverIdentityError::TooFewVdos(vdos.len()));
         };
         let id_header = IdHeaderVdo(*id_header);
-        let product_type_vdos = Self::decode_product_type_vdos(responder, header, id_header, product_type_vdos)?;
+        let product_type_vdos =
+            Self::decode_product_type_vdos(responder, revision, header, id_header, product_type_vdos)?;
 
         Ok(Self {
             responder,
@@ -474,8 +494,22 @@ impl DiscoverIdentityAck {
         })
     }
 
+    /// Decode a Discover Identity ACK from a parsed message, taking the
+    /// Specification Revision from its header; see [`parse`](Self::parse).
+    pub fn from_message(responder: IdentityResponder, message: &Message) -> Result<Self, DiscoverIdentityError> {
+        let Some(Payload::Data(Data::VendorDefined((header, vdos)))) = &message.payload else {
+            return Err(DiscoverIdentityError::NotVendorDefined);
+        };
+        let revision = message
+            .header
+            .spec_revision()
+            .map_err(|_| DiscoverIdentityError::ReservedSpecificationRevision((message.header.0 >> 6) as u8 & 0b11))?;
+        Self::parse(responder, revision, *header, vdos)
+    }
+
     fn decode_product_type_vdos(
         responder: IdentityResponder,
+        revision: SpecificationRevision,
         header: VdmHeaderStructured,
         id_header: IdHeaderVdo,
         vdos: &[u32],
@@ -514,10 +548,18 @@ impl DiscoverIdentityAck {
             layout,
             vdos: RawVdos::new(vdos),
         };
+        if !matches!(revision, SpecificationRevision::R3_X) {
+            return Ok(unsupported(UnsupportedLayout::SpecificationRevision(u8::from(
+                revision,
+            ))));
+        }
         let (major, minor) = (header.vdm_version_major(), header.vdm_version_minor());
-        if major != VdmVersionMajor::Version2x
-            || !matches!(minor, VdmVersionMinor::Version20 | VdmVersionMinor::Version21)
-        {
+        let known_svdm = match major {
+            VdmVersionMajor::Version2x => matches!(minor, VdmVersionMinor::Version20 | VdmVersionMinor::Version21),
+            VdmVersionMajor::Version10 => true,
+            VdmVersionMajor::Reserved(_) => false,
+        };
+        if !known_svdm {
             return Ok(unsupported(UnsupportedLayout::StructuredVdmVersion { major, minor }));
         }
 
