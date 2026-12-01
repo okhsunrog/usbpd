@@ -19,8 +19,6 @@ pub mod sink_capabilities;
 #[cfg(feature = "epr")]
 pub mod epr_mode;
 
-// FIXME: add documentation
-#[allow(missing_docs)]
 pub mod vendor_defined;
 
 // FIXME: add documentation
@@ -56,9 +54,12 @@ pub enum Data {
     /// Used to enter, acknowledge or exit EPR mode.
     #[cfg(feature = "epr")]
     EprMode(epr_mode::EprModeDataObject),
-    /// Vendor defined messages (VDM), per PD 3.2 Sec. 6.4.9.
+    /// Vendor defined message (VDM), per PD 3.2 Sec. 6.4.4: the VDM header and
+    /// the VDOs after it.
     ///
     /// Currently parsed from the wire but not forwarded to user applications.
+    /// A Discover Identity ACK is decoded with
+    /// [`vendor_defined::DiscoverIdentityAck::parse`].
     // TODO: Add DevicePolicyManager callback to allow applications to handle
     // vendor-specific messages.
     VendorDefined((vendor_defined::VdmHeader, Vec<u32, 7>)),
@@ -137,43 +138,21 @@ impl Data {
                 }
             }
             DataMessageType::VendorDefined => {
-                // Keep for now...
-                if len < PDO_SIZE {
+                // The VDM header, then up to six VDOs (PD 3.2 Sec. 6.4.4).
+                let num_objects = message.header.num_objects();
+                if num_objects == 0 || len < num_objects * PDO_SIZE {
                     Data::Unknown
                 } else {
-                    let num_obj = message.header.num_objects();
-                    trace!("VENDOR: {:?}, {:?}, {:?}", len, num_obj, payload);
-
-                    let header = {
-                        let raw = vendor_defined::VdmHeaderRaw(LittleEndian::read_u32(&payload[..PDO_SIZE]));
-                        match raw.vdm_type() {
-                            vendor_defined::VdmType::Unstructured => {
-                                vendor_defined::VdmHeader::Unstructured(vendor_defined::VdmHeaderUnstructured(raw.0))
-                            }
-                            vendor_defined::VdmType::Structured => {
-                                vendor_defined::VdmHeader::Structured(vendor_defined::VdmHeaderStructured(raw.0))
-                            }
-                        }
-                    };
-
-                    let data = payload[PDO_SIZE..]
+                    let header = vendor_defined::VdmHeader::from(LittleEndian::read_u32(&payload[..PDO_SIZE]));
+                    let vdos = payload[PDO_SIZE..num_objects * PDO_SIZE]
                         .as_chunks::<PDO_SIZE>()
                         .0
                         .iter()
-                        .take(7)
                         .map(|buf| LittleEndian::read_u32(buf))
                         .collect::<Vec<u32, 7>>();
 
-                    trace!("VDM RX: {:?} {:?}", header, data);
-
-                    // Keep for now...
-                    // let pkt = payload
-                    //     .chunks_exact(1)
-                    //     .take(8)
-                    //     .map(|i| i[0])
-                    //     .collect::<Vec<u8, 8>>();
-
-                    Data::VendorDefined((header, data))
+                    trace!("VDM RX: {:?} {:?}", header, vdos);
+                    Data::VendorDefined((header, vdos))
                 }
             }
             _ => {
@@ -202,7 +181,13 @@ impl Data {
                 LittleEndian::write_u32(payload, *data_object);
                 PDO_SIZE
             }
-            Self::VendorDefined(_) => unimplemented!(),
+            Self::VendorDefined((header, vdos)) => {
+                header.to_bytes(payload);
+                for (vdo, buf) in vdos.iter().zip(payload[PDO_SIZE..].as_chunks_mut::<PDO_SIZE>().0) {
+                    LittleEndian::write_u32(buf, *vdo);
+                }
+                (1 + vdos.len()) * PDO_SIZE
+            }
         }
     }
 }
