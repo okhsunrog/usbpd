@@ -493,6 +493,13 @@ fn every_field_value_decodes_without_panicking() {
                     UfpVdo(raw).vconn_power().power()
                 ),
             );
+            let _ = format!(
+                "{:?}{:?}{:?}{:?}",
+                ThunderboltCableModeVdo(raw),
+                ThunderboltDeviceModeVdo(raw),
+                DiscoverSvidsAck::parse(VdmHeader::from(raw), &[raw; 6]),
+                DiscoverModesAck::parse(VdmHeader::from(raw), &[raw; 6]),
+            );
             for responder in [IdentityResponder::PortPartner, IdentityResponder::CablePlug] {
                 let _ = DiscoverIdentityAck::parse(responder, VdmHeader::Structured(ack_header()), &[raw; 6]);
             }
@@ -523,4 +530,76 @@ fn a_reserved_passive_current_code_assumes_3a() {
     assert_eq!(cable.max_vbus_current(), None);
     assert_eq!(cable.assumed_max_vbus_current().get::<ampere>(), 3);
     assert_eq!(PassiveCableVdo(0b10 << 5).assumed_max_vbus_current().get::<ampere>(), 5);
+}
+
+/// Discover SVIDs ACK of a USB4 Gen 3 passive cable, captured by a KM003C on SOP'.
+const USB4_CABLE_SVIDS_ACK: &[u8] = &[
+    0x8F, 0x33, 0x42, 0xA0, 0x00, 0xFF, 0x4E, 0x1E, 0x87, 0x80, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn captured_discover_svids_ack() {
+    let (header, vdos) = vendor_defined(USB4_CABLE_SVIDS_ACK);
+    let ack = DiscoverSvidsAck::parse(header, &vdos).unwrap();
+    assert_eq!(ack.svids(), &[TBT_SVID, 0x1E4E]);
+    assert!(ack.complete);
+
+    // An odd count ends inside the last VDO.
+    let ack = DiscoverSvidsAck::parse(header, &[0xFF01_8087, 0x1234_0000]).unwrap();
+    assert_eq!(ack.svids(), &[DPTC_SID, TBT_SVID, 0x1234]);
+    assert!(ack.complete);
+    // Twelve SVIDs without a terminator: more follow.
+    let ack = DiscoverSvidsAck::parse(header, &[0x0001_0002; 6]).unwrap();
+    assert_eq!(ack.svids().len(), 12);
+    assert!(!ack.complete);
+
+    let nak = VdmHeader::Structured(
+        ack_header()
+            .with_command(VdmCommand::DiscoverSVIDS)
+            .with_command_type(VdmCommandType::ResponderNAK),
+    );
+    assert_eq!(
+        DiscoverSvidsAck::parse(nak, &[]),
+        Err(DiscoveryError::NotAck(VdmCommandType::ResponderNAK))
+    );
+    assert_eq!(DiscoverSvidsAck::parse(header, &[]), Err(DiscoveryError::NoVdos));
+    assert_eq!(
+        DiscoverSvidsAck::parse(VdmHeader::Structured(ack_header()), &[1]),
+        Err(DiscoveryError::UnexpectedCommand(VdmCommand::DiscoverIdentity))
+    );
+}
+
+#[test]
+fn thunderbolt_cable_mode() {
+    let header = VdmHeader::Structured(
+        ack_header()
+            .with_standard_or_vid(TBT_SVID)
+            .with_command(VdmCommand::DiscoverModes),
+    );
+    let vdo = u32::from(TBT_MODE) | 0b011 << 16 | 0b01 << 19 | 1 << 22 | 1 << 25;
+    let ack = DiscoverModesAck::parse(header, &[vdo]).unwrap();
+    assert_eq!(ack.svid(), TBT_SVID);
+
+    let mode = ThunderboltCableModeVdo(ack.modes()[0]);
+    assert_eq!(mode.tbt_mode(), TBT_MODE);
+    assert_eq!(mode.cable_speed(), ThunderboltCableSpeed::Gbps10And20);
+    assert_eq!(
+        mode.rounded_support(),
+        ThunderboltRoundedSupport::Gen3Gen4RoundedAndNonRounded
+    );
+    assert!(!mode.optical());
+    assert!(mode.retimer());
+    assert!(!mode.unidirectional_link_training());
+    assert!(mode.active());
+
+    let device = ThunderboltDeviceModeVdo(u32::from(TBT_MODE) | 1 << 16);
+    assert!(device.tbt3_adapter());
+    assert_eq!(DiscoverModesAck::parse(header, &[]), Err(DiscoveryError::NoVdos));
+    // Discover Modes is valid with any SVID.
+    let dp = VdmHeader::Structured(
+        ack_header()
+            .with_standard_or_vid(DPTC_SID)
+            .with_command(VdmCommand::DiscoverModes),
+    );
+    assert_eq!(DiscoverModesAck::parse(dp, &[1, 2]).unwrap().modes(), &[1, 2]);
 }

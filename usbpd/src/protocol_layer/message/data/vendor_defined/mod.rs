@@ -105,14 +105,18 @@ macro_rules! vdo_to_bytes {
 }
 
 mod cable;
+mod discovery;
 mod displayport;
 mod identity;
 #[cfg(test)]
 mod tests;
+mod thunderbolt;
 
 pub use cable::*;
+pub use discovery::*;
 pub use displayport::*;
 pub use identity::*;
+pub use thunderbolt::*;
 
 /// The Standard ID allocated to USB Power Delivery, per PD 3.2 Table 6.31.
 ///
