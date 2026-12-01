@@ -151,4 +151,27 @@ bitfield! {
     }
 }
 
+impl DisplayPortCapabilities {
+    /// The pin assignments the port supports as a UFP_D. A receptacle lists
+    /// them in the UFP_D field, a captive plug (such as an adapter) in the
+    /// DFP_D field, as the Linux kernel's `DP_CAP_PIN_ASSIGN_UFP_D` reads them.
+    pub fn effective_ufp_d_pins(&self) -> u8 {
+        if self.receptacle_indication() {
+            self.ufp_d_pin_assignments()
+        } else {
+            self.dfp_d_pin_assignments()
+        }
+    }
+
+    /// The pin assignments the port supports as a DFP_D, with the same
+    /// receptacle rule as [`effective_ufp_d_pins`](Self::effective_ufp_d_pins).
+    pub fn effective_dfp_d_pins(&self) -> u8 {
+        if self.receptacle_indication() {
+            self.dfp_d_pin_assignments()
+        } else {
+            self.ufp_d_pin_assignments()
+        }
+    }
+}
+
 vdo_to_bytes!(DisplayPortCapabilities, DisplayPortStatus, DisplayPortConfigure);
