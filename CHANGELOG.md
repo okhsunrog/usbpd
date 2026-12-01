@@ -11,13 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `vendor_defined::DiscoverIdentityAck` decodes a Discover Identity ACK (PD 3.2 Sec. 6.4.4.3.1) from a port
   partner on SOP or a cable plug or VPD on SOP'/SOP'' (`IdentityResponder`), with the product type VDOs the ID
-  Header announces (`ProductTypeVdos`), and encodes it back with `vdos()` and `to_data()`.
+  Header announces (`ProductTypeVdos`), and encodes it back with `vdos()` and `to_data()`. The product type VDOs
+  are decoded only in layouts PD 3.x defines: Structured VDM 2.0/2.1 and a known VDO version (each VDO type's
+  `SUPPORTED_VERSIONS`; Active Cable VDO 1 accepts 1.0 and the 1.3 that PD 3.0/3.1 cables send). Otherwise, as for
+  PD 2.0 cables, they are kept raw in `ProductTypeVdos::Unsupported` instead of being read with the wrong table. An
+  active cable must send both Active Cable VDOs.
 - Typed product type VDOs: `PassiveCableVdo`, `ActiveCableVdo1`, `ActiveCableVdo2`, `VpdVdo` and `DfpVdo`, with
   their field enums (`CableAssembly`, `CableLatency`, `MaxVbusVoltage`, `VbusCurrentHandling`, cable termination
   types, `U3CldPower`, …). `effective_max_vbus_voltage` applies the rule that the deprecated 30 V and 40 V codes
   mean 20 V.
 - `IdHeaderVdo::product_type_cable_plug`, the SOP' reading of the ID Header's product type bits.
 - `PD_SID`, `DPTC_SID` and `DisplayPortCommand`.
+- `PassiveCableVdo::assumed_max_vbus_current`, which counts a reserved current code as the 3 A every USB Type-C
+  cable carries.
+- `Extended::GetManufacturerInfo` and `Extended::ManufacturerInfo` (PD 3.2 Sec. 6.5.6 and 6.5.7) are parsed and
+  serialized, including from assembled chunks.
 - `Data::VendorDefined` can be serialized with `Data::to_bytes`.
 
 ### Changed

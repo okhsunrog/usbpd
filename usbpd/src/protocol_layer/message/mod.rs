@@ -137,6 +137,14 @@ impl Message {
                     extended::Extended::Unknown
                 }
             }
+            header::ExtendedMessageType::GetManufacturerInfo => {
+                extended::manufacturer_info::GetManufacturerInfo::from_bytes(payload)
+                    .map_or(extended::Extended::Unknown, extended::Extended::GetManufacturerInfo)
+            }
+            header::ExtendedMessageType::ManufacturerInfo => {
+                extended::manufacturer_info::ManufacturerInfo::from_bytes(payload)
+                    .map_or(extended::Extended::Unknown, extended::Extended::ManufacturerInfo)
+            }
             #[cfg(feature = "epr")]
             header::ExtendedMessageType::EprSourceCapabilities => extended::Extended::EprSourceCapabilities(
                 payload
@@ -221,27 +229,10 @@ impl Message {
 
                 let payload_bytes = &payload[2..2 + data_size];
                 Ok(Self {
-                    payload: Some(Payload::Extended(match message_type {
-                        header::ExtendedMessageType::ExtendedControl => extended::Extended::ExtendedControl(
-                            extended::extended_control::ExtendedControl(LittleEndian::read_u16(payload_bytes)),
-                        ),
-                        #[cfg(feature = "epr")]
-                        header::ExtendedMessageType::EprSourceCapabilities => {
-                            extended::Extended::EprSourceCapabilities(
-                                payload_bytes
-                                    .as_chunks::<4>()
-                                    .0
-                                    .iter()
-                                    .map(|buf| {
-                                        crate::protocol_layer::message::data::source_capabilities::parse_raw_pdo(
-                                            LittleEndian::read_u32(buf),
-                                        )
-                                    })
-                                    .collect(),
-                            )
-                        }
-                        _ => extended::Extended::Unknown,
-                    })),
+                    payload: Some(Payload::Extended(Self::parse_extended_payload(
+                        message_type,
+                        payload_bytes,
+                    ))),
                     ..message
                 })
             }

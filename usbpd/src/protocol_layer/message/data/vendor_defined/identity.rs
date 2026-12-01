@@ -5,7 +5,7 @@ use uom::si::power::milliwatt;
 
 use super::{
     ActiveCableVdo1, ActiveCableVdo2, PD_SID, PassiveCableVdo, VdmCommand, VdmCommandType, VdmHeader,
-    VdmHeaderStructured, VpdVdo,
+    VdmHeaderStructured, VdmVersionMajor, VdmVersionMinor, VpdVdo,
 };
 use crate::protocol_layer::message::data::Data;
 use crate::units::Power;
@@ -262,6 +262,8 @@ bitfield! {
 impl UfpVdo {
     /// UFP VDO Version 1.3, defined by PD 3.2.
     pub const VERSION_1_3: u8 = 0b011;
+    /// The versions [`DiscoverIdentityAck::parse`] decodes with this layout.
+    pub const SUPPORTED_VERSIONS: &'static [u8] = &[Self::VERSION_1_3];
 }
 
 bitfield! {
@@ -288,6 +290,8 @@ bitfield! {
 impl DfpVdo {
     /// DFP VDO Version 1.2, defined by PD 3.2.
     pub const VERSION_1_2: u8 = 0b010;
+    /// The versions [`DiscoverIdentityAck::parse`] decodes with this layout.
+    pub const SUPPORTED_VERSIONS: &'static [u8] = &[Self::VERSION_1_2];
 }
 
 vdo_to_bytes!(IdHeaderVdo, CertStatVdo, ProductVdo, UfpVdo, DfpVdo);
@@ -331,12 +335,61 @@ pub enum ProductTypeVdos {
     ActiveCable {
         /// Active Cable VDO 1.
         vdo1: ActiveCableVdo1,
-        /// Active Cable VDO 2. Cables built to PD 3.0 before VDO 2 was
-        /// introduced send only VDO 1.
-        vdo2: Option<ActiveCableVdo2>,
+        /// Active Cable VDO 2.
+        vdo2: ActiveCableVdo2,
     },
     /// A VCONN Powered USB Device.
     Vpd(VpdVdo),
+    /// Product type VDOs in a layout this decoder does not know, kept as sent.
+    ///
+    /// Decoding them with the PD 3.2 tables would report wrong ratings: PD 2.0
+    /// cables (Structured VDM 1.0) place other fields in the same bits.
+    Unsupported {
+        /// Why the VDOs were not decoded.
+        layout: UnsupportedLayout,
+        /// The product type VDOs that followed the Product VDO, up to three.
+        vdos: RawVdos,
+    },
+}
+
+/// Why product type VDOs were kept raw, see [`ProductTypeVdos::Unsupported`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum UnsupportedLayout {
+    /// The ACK uses Structured VDM version 1.0 (PD 2.0) or a reserved version.
+    StructuredVdmVersion {
+        /// Structured VDM Version (Major).
+        major: VdmVersionMajor,
+        /// Structured VDM Version (Minor).
+        minor: VdmVersionMinor,
+    },
+    /// The VDO's version field holds a version whose layout is not known.
+    VdoVersion(u8),
+}
+
+/// Up to three VDOs, kept as sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RawVdos {
+    words: [u32; 3],
+    len: u8,
+}
+
+impl RawVdos {
+    /// Keep the first three of `vdos`.
+    pub fn new(vdos: &[u32]) -> Self {
+        let len = vdos.len().min(3);
+        let mut words = [0; 3];
+        words[..len].copy_from_slice(&vdos[..len]);
+        Self { words, len: len as u8 }
+    }
+
+    /// The VDOs in wire order.
+    pub fn as_slice(&self) -> &[u32] {
+        &self.words[..usize::from(self.len)]
+    }
 }
 
 /// Why a vendor defined message is not a Discover Identity ACK.
@@ -358,7 +411,8 @@ pub enum DiscoverIdentityError {
     /// Fewer than the three identity VDOs (ID Header, Cert Stat, Product).
     #[error("{0} VDOs, an ACK needs at least 3")]
     TooFewVdos(usize),
-    /// The ID Header announces product type VDOs that the message lacks.
+    /// The ID Header announces product type VDOs that the message lacks,
+    /// such as an Active Cable VDO 2 or a DRD's DFP VDO.
     #[error("product type VDO missing")]
     MissingProductTypeVdo,
 }
@@ -386,8 +440,11 @@ impl DiscoverIdentityAck {
     /// Decode a Discover Identity ACK from a VDM header and the VDOs after it,
     /// as carried by [`Data::VendorDefined`](crate::protocol_layer::message::data::Data::VendorDefined).
     ///
-    /// VDOs beyond those the product type defines are ignored, as the
-    /// specification requires. A missing Active Cable VDO 2 is accepted.
+    /// The product type VDOs are decoded only in the layouts PD 3.x defines:
+    /// Structured VDM version 2.0 or 2.1, and a VDO version listed on the
+    /// VDO's type (`SUPPORTED_VERSIONS`). Otherwise they are kept as
+    /// [`ProductTypeVdos::Unsupported`]. VDOs beyond those the product type
+    /// defines are ignored, as the specification requires.
     pub fn parse(responder: IdentityResponder, header: VdmHeader, vdos: &[u32]) -> Result<Self, DiscoverIdentityError> {
         let VdmHeader::Structured(header) = header else {
             return Err(DiscoverIdentityError::Unstructured);
@@ -405,39 +462,7 @@ impl DiscoverIdentityAck {
             return Err(DiscoverIdentityError::TooFewVdos(vdos.len()));
         };
         let id_header = IdHeaderVdo(*id_header);
-        let vdo = |index: usize| {
-            product_type_vdos
-                .get(index)
-                .copied()
-                .ok_or(DiscoverIdentityError::MissingProductTypeVdo)
-        };
-
-        let product_type_vdos = match responder {
-            IdentityResponder::PortPartner => {
-                match (
-                    id_header.product_type_ufp().has_vdo(),
-                    id_header.product_type_dfp().has_vdo(),
-                ) {
-                    (false, false) => ProductTypeVdos::None,
-                    (true, false) => ProductTypeVdos::Ufp(UfpVdo(vdo(0)?)),
-                    (false, true) => ProductTypeVdos::Dfp(DfpVdo(vdo(0)?)),
-                    // Index 1 is the zero pad object.
-                    (true, true) => ProductTypeVdos::Drd {
-                        ufp: UfpVdo(vdo(0)?),
-                        dfp: DfpVdo(vdo(2)?),
-                    },
-                }
-            }
-            IdentityResponder::CablePlug => match id_header.product_type_cable_plug() {
-                CablePlugProductType::PassiveCable => ProductTypeVdos::PassiveCable(PassiveCableVdo(vdo(0)?)),
-                CablePlugProductType::ActiveCable => ProductTypeVdos::ActiveCable {
-                    vdo1: ActiveCableVdo1(vdo(0)?),
-                    vdo2: vdo(1).ok().map(ActiveCableVdo2),
-                },
-                CablePlugProductType::Vpd => ProductTypeVdos::Vpd(VpdVdo(vdo(0)?)),
-                CablePlugProductType::NotCablePlug | CablePlugProductType::Reserved(_) => ProductTypeVdos::None,
-            },
-        };
+        let product_type_vdos = Self::decode_product_type_vdos(responder, header, id_header, product_type_vdos)?;
 
         Ok(Self {
             responder,
@@ -447,6 +472,120 @@ impl DiscoverIdentityAck {
             product: ProductVdo(*product),
             product_type_vdos,
         })
+    }
+
+    fn decode_product_type_vdos(
+        responder: IdentityResponder,
+        header: VdmHeaderStructured,
+        id_header: IdHeaderVdo,
+        vdos: &[u32],
+    ) -> Result<ProductTypeVdos, DiscoverIdentityError> {
+        #[derive(Clone, Copy)]
+        enum Kind {
+            Ufp,
+            Dfp,
+            Drd,
+            PassiveCable,
+            ActiveCable,
+            Vpd,
+        }
+
+        let kind = match responder {
+            IdentityResponder::PortPartner => match (
+                id_header.product_type_ufp().has_vdo(),
+                id_header.product_type_dfp().has_vdo(),
+            ) {
+                (false, false) => return Ok(ProductTypeVdos::None),
+                (true, false) => Kind::Ufp,
+                (false, true) => Kind::Dfp,
+                (true, true) => Kind::Drd,
+            },
+            IdentityResponder::CablePlug => match id_header.product_type_cable_plug() {
+                CablePlugProductType::PassiveCable => Kind::PassiveCable,
+                CablePlugProductType::ActiveCable => Kind::ActiveCable,
+                CablePlugProductType::Vpd => Kind::Vpd,
+                CablePlugProductType::NotCablePlug | CablePlugProductType::Reserved(_) => {
+                    return Ok(ProductTypeVdos::None);
+                }
+            },
+        };
+
+        let unsupported = |layout| ProductTypeVdos::Unsupported {
+            layout,
+            vdos: RawVdos::new(vdos),
+        };
+        let (major, minor) = (header.vdm_version_major(), header.vdm_version_minor());
+        if major != VdmVersionMajor::Version2x
+            || !matches!(minor, VdmVersionMinor::Version20 | VdmVersionMinor::Version21)
+        {
+            return Ok(unsupported(UnsupportedLayout::StructuredVdmVersion { major, minor }));
+        }
+
+        let vdo = |index: usize| {
+            vdos.get(index)
+                .copied()
+                .ok_or(DiscoverIdentityError::MissingProductTypeVdo)
+        };
+        // The first VDO that carries an unknown version, if any.
+        let unknown_version = |versions: &[(u8, &[u8])]| {
+            versions
+                .iter()
+                .find(|(version, supported)| !supported.contains(version))
+                .map(|(version, _)| UnsupportedLayout::VdoVersion(*version))
+        };
+
+        let decoded = match kind {
+            Kind::Ufp => {
+                let ufp = UfpVdo(vdo(0)?);
+                match unknown_version(&[(ufp.vdo_version(), UfpVdo::SUPPORTED_VERSIONS)]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::Ufp(ufp),
+                }
+            }
+            Kind::Dfp => {
+                let dfp = DfpVdo(vdo(0)?);
+                match unknown_version(&[(dfp.vdo_version(), DfpVdo::SUPPORTED_VERSIONS)]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::Dfp(dfp),
+                }
+            }
+            Kind::Drd => {
+                // Index 1 is the zero pad object.
+                let (ufp, dfp) = (UfpVdo(vdo(0)?), DfpVdo(vdo(2)?));
+                match unknown_version(&[
+                    (ufp.vdo_version(), UfpVdo::SUPPORTED_VERSIONS),
+                    (dfp.vdo_version(), DfpVdo::SUPPORTED_VERSIONS),
+                ]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::Drd { ufp, dfp },
+                }
+            }
+            Kind::PassiveCable => {
+                let cable = PassiveCableVdo(vdo(0)?);
+                match unknown_version(&[(cable.vdo_version(), PassiveCableVdo::SUPPORTED_VERSIONS)]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::PassiveCable(cable),
+                }
+            }
+            Kind::ActiveCable => {
+                let vdo1 = ActiveCableVdo1(vdo(0)?);
+                match unknown_version(&[(vdo1.vdo_version(), ActiveCableVdo1::SUPPORTED_VERSIONS)]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::ActiveCable {
+                        vdo1,
+                        vdo2: ActiveCableVdo2(vdo(1)?),
+                    },
+                }
+            }
+            Kind::Vpd => {
+                let vpd = VpdVdo(vdo(0)?);
+                match unknown_version(&[(vpd.vdo_version(), VpdVdo::SUPPORTED_VERSIONS)]) {
+                    Some(layout) => unsupported(layout),
+                    None => ProductTypeVdos::Vpd(vpd),
+                }
+            }
+        };
+        Ok(decoded)
     }
 
     /// The VDOs after the VDM header, in wire order.
@@ -471,11 +610,10 @@ impl DiscoverIdentityAck {
             ProductTypeVdos::PassiveCable(cable) => push(cable.0),
             ProductTypeVdos::ActiveCable { vdo1, vdo2 } => {
                 push(vdo1.0);
-                if let Some(vdo2) = vdo2 {
-                    push(vdo2.0);
-                }
+                push(vdo2.0);
             }
             ProductTypeVdos::Vpd(vpd) => push(vpd.0),
+            ProductTypeVdos::Unsupported { vdos: raw, .. } => raw.as_slice().iter().copied().for_each(push),
         }
         vdos
     }

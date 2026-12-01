@@ -244,6 +244,8 @@ bitfield! {
 impl PassiveCableVdo {
     /// Passive Cable VDO Version 1.0, defined by PD 3.2.
     pub const VERSION_1_0: u8 = 0b000;
+    /// The versions [`DiscoverIdentityAck::parse`](super::DiscoverIdentityAck::parse) decodes with this layout.
+    pub const SUPPORTED_VERSIONS: &'static [u8] = &[Self::VERSION_1_0];
 
     /// Cable Latency.
     pub fn cable_latency(&self) -> CableLatency {
@@ -264,6 +266,14 @@ impl PassiveCableVdo {
     /// The VBUS current the cable carries, or `None` for a reserved code.
     pub fn max_vbus_current(&self) -> Option<ElectricCurrent> {
         self.vbus_current().current()
+    }
+
+    /// The VBUS current to assume: the rated current, or 3 A, the default
+    /// current carrying capability of a USB Type-C cable (PD 3.2
+    /// Sec. 2.5.1), for a reserved code.
+    pub fn assumed_max_vbus_current(&self) -> ElectricCurrent {
+        self.max_vbus_current()
+            .unwrap_or_else(|| ElectricCurrent::new::<ampere>(3))
     }
 }
 
@@ -318,8 +328,13 @@ bitfield! {
 }
 
 impl ActiveCableVdo1 {
-    /// Active Cable VDO 1 Version 1.0, defined by PD 3.2.
+    /// Active Cable VDO 1 Version 1.0, as PD 3.2 V1.1 lists it.
     pub const VERSION_1_0: u8 = 0b000;
+    /// Active Cable VDO 1 Version 1.3, which PD 3.0 and 3.1 cables send. It
+    /// has the same layout and also requires Active Cable VDO 2.
+    pub const VERSION_1_3: u8 = 0b011;
+    /// The versions [`DiscoverIdentityAck::parse`](super::DiscoverIdentityAck::parse) decodes with this layout.
+    pub const SUPPORTED_VERSIONS: &'static [u8] = &[Self::VERSION_1_0, Self::VERSION_1_3];
 
     /// Cable Latency, including the cable's electronics.
     pub fn cable_latency(&self) -> CableLatency {
@@ -457,6 +472,8 @@ bitfield! {
 impl VpdVdo {
     /// VPD VDO Version 1.0, defined by PD 3.2.
     pub const VERSION_1_0: u8 = 0b000;
+    /// The versions [`DiscoverIdentityAck::parse`](super::DiscoverIdentityAck::parse) decodes with this layout.
+    pub const SUPPORTED_VERSIONS: &'static [u8] = &[Self::VERSION_1_0];
 
     /// The highest voltage a sink may negotiate through the VPD: always
     /// 20 V, since PD 3.2 deprecates every other code.

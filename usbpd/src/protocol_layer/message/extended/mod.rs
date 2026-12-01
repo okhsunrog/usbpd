@@ -6,6 +6,7 @@ pub mod chunked;
 #[cfg(feature = "epr")]
 pub mod epr;
 pub mod extended_control;
+pub mod manufacturer_info;
 use byteorder::{ByteOrder, LittleEndian};
 #[cfg(feature = "epr")]
 use heapless::Vec;
@@ -29,6 +30,10 @@ pub enum Extended {
     SourceCapabilitiesExtended,
     /// Extended control message payload.
     ExtendedControl(extended_control::ExtendedControl),
+    /// Request for manufacturer information, per PD 3.2 Sec. 6.5.6.
+    GetManufacturerInfo(manufacturer_info::GetManufacturerInfo),
+    /// Manufacturer information, per PD 3.2 Sec. 6.5.7.
+    ManufacturerInfo(manufacturer_info::ManufacturerInfo),
     /// EPR source capabilities list.
     #[cfg(feature = "epr")]
     EprSourceCapabilities(Vec<data::source_capabilities::PowerDataObject, 16>),
@@ -45,6 +50,8 @@ impl Extended {
         match self {
             Self::SourceCapabilitiesExtended => 0,
             Self::ExtendedControl(_payload) => 2,
+            Self::GetManufacturerInfo(_) => manufacturer_info::GetManufacturerInfo::SIZE as u16,
+            Self::ManufacturerInfo(info) => info.data_size() as u16,
             #[cfg(feature = "epr")]
             Self::EprSourceCapabilities(pdos) => (pdos.len() * core::mem::size_of::<u32>()) as u16,
             #[cfg(feature = "epr")]
@@ -59,6 +66,8 @@ impl Extended {
             Self::Unknown => 0,
             Self::SourceCapabilitiesExtended => unimplemented!(),
             Self::ExtendedControl(control) => control.to_bytes(payload),
+            Self::GetManufacturerInfo(request) => request.to_bytes(payload),
+            Self::ManufacturerInfo(info) => info.to_bytes(payload),
             #[cfg(feature = "epr")]
             Self::EprSourceCapabilities(pdos) => epr::serialize_pdos(pdos, payload),
             #[cfg(feature = "epr")]

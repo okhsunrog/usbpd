@@ -128,23 +128,45 @@ fn captured_ack_round_trips() {
 }
 
 /// The example of PD 3.2 Appendix C.1.2: an active Gen 2 cable with
-/// modal operation. The example's VDO Version 010b is kept as sent.
-#[test]
-fn spec_example_active_cable() {
-    let id_header = 0b100 << 27 | 1 << 26 | 0x1234;
-    let vdo1 = 0b010 << 21 // VDO Version
+/// modal operation.
+const SPEC_EXAMPLE_ACTIVE_VDO1: u32 = 0b010 << 21 // VDO Version 1.2 as the example states
         | 0b10 << 18 // USB Type-C
         | 0b0001 << 13 // latency < 10 ns
         | 0b11 << 11 // both ends active
         | 0b01 << 5 // 3 A
         | 1 << 4 // VBUS through cable
         | 1 << 3; // SOP'' controller present
-    let vdo2 = 70 << 24 | 80 << 16 | 0b010 << 12 | 2 << 6 | 1 << 3 | 1;
+const SPEC_EXAMPLE_ACTIVE_VDO2: u32 = 70 << 24 | 80 << 16 | 0b010 << 12 | 2 << 6 | 1 << 3 | 1;
 
+/// The example's VDO Version 1.2 is not a version PD 3.2 defines, so the
+/// VDOs stay raw; with Version 1.3, which real PD 3.x cables send, the same
+/// fields decode.
+#[test]
+fn spec_example_active_cable() {
+    let id_header = 0b100 << 27 | 1 << 26 | 0x1234;
+    let vdos = [
+        id_header,
+        0xABCD,
+        0x5678_0100,
+        SPEC_EXAMPLE_ACTIVE_VDO1,
+        SPEC_EXAMPLE_ACTIVE_VDO2,
+    ];
+    let as_sent =
+        DiscoverIdentityAck::parse(IdentityResponder::CablePlug, VdmHeader::Structured(ack_header()), &vdos).unwrap();
+    let ProductTypeVdos::Unsupported { layout, vdos: raw } = as_sent.product_type_vdos else {
+        panic!("raw VDOs expected, got {:?}", as_sent.product_type_vdos);
+    };
+    assert_eq!(layout, UnsupportedLayout::VdoVersion(0b010));
+    assert_eq!(raw.as_slice(), &vdos[3..]);
+    assert_eq!(as_sent.vdos().as_slice(), &vdos);
+
+    let vdo1 = ActiveCableVdo1(SPEC_EXAMPLE_ACTIVE_VDO1)
+        .with_vdo_version(ActiveCableVdo1::VERSION_1_3)
+        .0;
     let ack = DiscoverIdentityAck::parse(
         IdentityResponder::CablePlug,
         VdmHeader::Structured(ack_header()),
-        &[id_header, 0xABCD, 0x5678_0100, vdo1, vdo2],
+        &[id_header, 0xABCD, 0x5678_0100, vdo1, SPEC_EXAMPLE_ACTIVE_VDO2],
     )
     .unwrap();
     assert_eq!(
@@ -153,10 +175,10 @@ fn spec_example_active_cable() {
     );
     assert!(ack.id_header.modal_operation_supported());
 
-    let ProductTypeVdos::ActiveCable { vdo1, vdo2: Some(vdo2) } = ack.product_type_vdos else {
+    let ProductTypeVdos::ActiveCable { vdo1, vdo2 } = ack.product_type_vdos else {
         panic!("active cable VDOs expected, got {:?}", ack.product_type_vdos);
     };
-    assert_eq!(vdo1.vdo_version(), 0b010);
+    assert_eq!(vdo1.vdo_version(), ActiveCableVdo1::VERSION_1_3);
     assert_eq!(vdo1.cable_assembly(), CableAssembly::TypeCToTypeC);
     assert!(!vdo1.epr_capable());
     assert_eq!(vdo1.cable_latency(), CableLatency::Under10ns);
@@ -206,18 +228,87 @@ fn active_cable_fields_use_the_shared_bit_positions() {
 }
 
 #[test]
-fn active_cable_without_vdo2_is_accepted() {
-    let ack = DiscoverIdentityAck::parse(
-        IdentityResponder::CablePlug,
-        VdmHeader::Structured(ack_header()),
-        &[0b100 << 27, 0, 0, 0x0008_2010],
-    )
-    .unwrap();
+fn an_active_cable_needs_vdo2() {
+    let parse = |vdos: &[u32]| {
+        DiscoverIdentityAck::parse(IdentityResponder::CablePlug, VdmHeader::Structured(ack_header()), vdos)
+    };
+    assert_eq!(
+        parse(&[0b100 << 27, 0, 0, 0x0008_2010]),
+        Err(DiscoverIdentityError::MissingProductTypeVdo)
+    );
+    let ack = parse(&[0b100 << 27, 0, 0, 0x0068_2010, 0x4650_2089]).unwrap();
+    assert!(matches!(ack.product_type_vdos, ProductTypeVdos::ActiveCable { .. }));
+    assert_eq!(ack.vdos().len(), 5);
+}
+
+#[test]
+fn structured_vdm_1_0_keeps_the_cable_vdo_raw() {
+    // A PD 2.0 cable: SVDM 1.0, whose Cable VDO puts SuperSpeed
+    // directionality where PD 3.x has the maximum voltage.
+    let header = ack_header()
+        .with_vdm_version_major(VdmVersionMajor::Version10)
+        .with_vdm_version_minor(VdmVersionMinor::Version20);
+    let vdos = [0b011 << 27 | 0x05AC, 0, 0x1234_0001, 0x0000_0640];
+    let ack = DiscoverIdentityAck::parse(IdentityResponder::CablePlug, VdmHeader::Structured(header), &vdos).unwrap();
+
+    assert_eq!(ack.id_header.usb_vendor_id(), 0x05AC);
+    assert_eq!(ack.product.usb_product_id(), 0x1234);
+    let ProductTypeVdos::Unsupported { layout, vdos: raw } = ack.product_type_vdos else {
+        panic!("raw VDOs expected, got {:?}", ack.product_type_vdos);
+    };
+    assert_eq!(
+        layout,
+        UnsupportedLayout::StructuredVdmVersion {
+            major: VdmVersionMajor::Version10,
+            minor: VdmVersionMinor::Version20,
+        }
+    );
+    assert_eq!(raw.as_slice(), &[0x0000_0640]);
+    assert_eq!(ack.vdos().as_slice(), &vdos);
+
+    // A reserved minor version is not decoded either.
+    let header = ack_header().with_vdm_version_minor(VdmVersionMinor::Reserved(2));
+    let ack = DiscoverIdentityAck::parse(IdentityResponder::CablePlug, VdmHeader::Structured(header), &vdos).unwrap();
     assert!(matches!(
         ack.product_type_vdos,
-        ProductTypeVdos::ActiveCable { vdo2: None, .. }
+        ProductTypeVdos::Unsupported {
+            layout: UnsupportedLayout::StructuredVdmVersion { .. },
+            ..
+        }
     ));
-    assert_eq!(ack.vdos().len(), 4);
+}
+
+#[test]
+fn unknown_vdo_versions_stay_raw() {
+    let parse = |responder, id_header: u32, vdos: &[u32]| {
+        let mut all = heapless::Vec::<u32, 7>::from_slice(&[id_header, 0, 0]).unwrap();
+        all.extend_from_slice(vdos).unwrap();
+        DiscoverIdentityAck::parse(responder, VdmHeader::Structured(ack_header()), &all)
+            .unwrap()
+            .product_type_vdos
+    };
+    // A passive cable VDO with version 001b.
+    assert_eq!(
+        parse(IdentityResponder::CablePlug, 0b011 << 27, &[1 << 21 | 0x40]),
+        ProductTypeVdos::Unsupported {
+            layout: UnsupportedLayout::VdoVersion(1),
+            vdos: RawVdos::new(&[1 << 21 | 0x40]),
+        }
+    );
+    // A DRD whose DFP VDO has an older version.
+    let ufp = UfpVdo(0).with_vdo_version(UfpVdo::VERSION_1_3).0;
+    let dfp = DfpVdo(0).with_vdo_version(0b001).0;
+    assert!(matches!(
+        parse(
+            IdentityResponder::PortPartner,
+            1 << 30 | 0b010 << 27 | 0b010 << 23,
+            &[ufp, 0, dfp]
+        ),
+        ProductTypeVdos::Unsupported {
+            layout: UnsupportedLayout::VdoVersion(0b001),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -308,7 +399,7 @@ fn port_partner_product_types() {
         )
     };
     // A power brick returns only a DFP VDO.
-    let ack = parse(&[0b011 << 23, 0, 0, DfpVdo::VERSION_1_2 as u32]).unwrap();
+    let ack = parse(&[0b011 << 23, 0, 0, DfpVdo(0).with_vdo_version(DfpVdo::VERSION_1_2).0]).unwrap();
     assert!(matches!(ack.product_type_vdos, ProductTypeVdos::Dfp(_)));
     // A PSD returns none; extra objects are ignored.
     let ack = parse(&[0b011 << 27, 0, 0, 0xDEAD_BEEF]).unwrap();
@@ -317,7 +408,7 @@ fn port_partner_product_types() {
     let ack = DiscoverIdentityAck::parse(
         IdentityResponder::CablePlug,
         VdmHeader::Structured(ack_header()),
-        &[0b011 << 27, 0, 0, 0xDEAD_BEEF],
+        &[0b011 << 27, 0, 0, 0x0008_4040],
     )
     .unwrap();
     assert!(matches!(ack.product_type_vdos, ProductTypeVdos::PassiveCable(_)));
@@ -423,4 +514,13 @@ fn wire_enums_round_trip() {
         assert_eq!(CableLatency::from_passive_code(code).code(), code);
         assert_eq!(CableLatency::from_active_code(code).code(), code);
     }
+}
+
+#[test]
+fn a_reserved_passive_current_code_assumes_3a() {
+    let cable = PassiveCableVdo(0);
+    assert_eq!(cable.vbus_current(), VbusCurrentHandling::Reserved(0));
+    assert_eq!(cable.max_vbus_current(), None);
+    assert_eq!(cable.assumed_max_vbus_current().get::<ampere>(), 3);
+    assert_eq!(PassiveCableVdo(0b10 << 5).assumed_max_vbus_current().get::<ampere>(), 5);
 }
