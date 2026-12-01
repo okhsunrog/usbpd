@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   types, `U3CldPower`, …). `effective_max_vbus_voltage` applies the rule that the deprecated 30 V and 40 V codes
   mean 20 V.
 - `IdHeaderVdo::product_type_cable_plug`, the SOP' reading of the ID Header's product type bits.
+- `vendor_defined::DiscoverSvidsAck` (PD 3.2 Sec. 6.4.4.3.2) lists a responder's SVIDs up to the 0x0000
+  terminator and tells whether more follow; `DiscoverModesAck` (Sec. 6.4.4.3.3) holds the mode VDOs of one SVID.
+- `TBT_SVID`, `ThunderboltCableModeVdo` and `ThunderboltDeviceModeVdo` for the Thunderbolt 3 Alt Mode, with the
+  field positions of the Linux kernel's `typec_tbt.h` (the modes are defined by USB4, not USB PD).
 - `PD_SID`, `DPTC_SID` and `DisplayPortCommand`.
 - `PassiveCableVdo::assumed_max_vbus_current`, which counts a reserved current code as the 3 A every USB Type-C
   cable carries.
