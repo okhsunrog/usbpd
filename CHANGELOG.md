@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `vendor_defined::DiscoverIdentityAck` decodes a Discover Identity ACK (PD 3.2 Sec. 6.4.4.3.1) from a port
   partner on SOP or a cable plug or VPD on SOP'/SOP'' (`IdentityResponder`), with the product type VDOs the ID
-  Header announces (`ProductTypeVdos`), and encodes it back with `vdos()` and `to_data()`. The product type VDOs
-  are decoded only in layouts PD 3.x defines: Structured VDM 2.0/2.1 and a known VDO version (each VDO type's
+  Header announces (`ProductTypeVdos`), and encodes it back with `vdos()` and `to_data()`. `parse` takes the
+  message's Specification Revision, and `from_message` reads it from a parsed message. The product type VDOs are
+  decoded only in layouts PD 3.x defines: a PD 3.x message (Structured VDM 2.0, 2.1, or 1.0, which PD 3.x cable
+  plugs answer an SVDM 1.0 request with while keeping their PD 3.x VDOs) and a known VDO version (each VDO type's
   `SUPPORTED_VERSIONS`; Active Cable VDO 1 accepts 1.0 and the 1.3 that PD 3.0/3.1 cables send). Otherwise, as for
   PD 2.0 cables, they are kept raw in `ProductTypeVdos::Unsupported` instead of being read with the wrong table. An
   active cable must send both Active Cable VDOs.
