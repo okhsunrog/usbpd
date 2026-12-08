@@ -511,12 +511,21 @@ impl<DRIVER: Driver, TIMER: Timer> ProtocolLayer<DRIVER, TIMER> {
                 Err(DriverRxError::HardReset) => return Err(RxError::HardReset),
             };
 
+            // A frame shorter than its headers cannot be parsed; drop it as a
+            // corrupted one rather than reading past its end.
+            if length < MSG_HEADER_SIZE {
+                continue;
+            }
+
             // Parse header early to handle chunking.
             let header = Header::from_bytes(&buffer[..MSG_HEADER_SIZE])?;
             let message_type = header.message_type();
 
             if matches!(message_type, MessageType::Extended(_)) {
                 let ext_header_end = MSG_HEADER_SIZE + EXT_HEADER_SIZE;
+                if length < ext_header_end {
+                    continue;
+                }
                 let ext_header =
                     message::extended::ExtendedHeader::from_bytes(&buffer[MSG_HEADER_SIZE..ext_header_end]);
                 let payload = &buffer[ext_header_end..length];

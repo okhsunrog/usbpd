@@ -17,6 +17,10 @@ pub enum Action {
     EnterFailed,
     /// Exit EPR mode.
     Exit,
+    /// A value the specification does not define. A partner's frame can
+    /// carry one; per PD 3.2 Sec. 8.3.3.26.2 an invalid EPR_Mode message leads
+    /// to a Soft Reset rather than a panic.
+    Reserved(u8),
 }
 
 impl From<Action> for u8 {
@@ -27,6 +31,7 @@ impl From<Action> for u8 {
             Action::EnterSucceeded => 0x03,
             Action::EnterFailed => 0x04,
             Action::Exit => 0x05,
+            Action::Reserved(value) => value,
         }
     }
 }
@@ -39,7 +44,7 @@ impl From<u8> for Action {
             0x03 => Action::EnterSucceeded,
             0x04 => Action::EnterFailed,
             0x05 => Action::Exit,
-            _ => panic!("Cannot convert {} to Action", value), // Illegal values shall panic.
+            other => Action::Reserved(other),
         }
     }
 }
@@ -84,6 +89,8 @@ pub enum DataEnterFailed {
     SourceUnableToEnterEprMode,
     /// The "EPR capable" bit is not set in PDO.
     EprCapableBitNotSetInPdo,
+    /// A value the specification does not define, as a partner may send.
+    Reserved(u8),
 }
 
 impl From<DataEnterFailed> for u8 {
@@ -95,6 +102,7 @@ impl From<DataEnterFailed> for u8 {
             DataEnterFailed::EprCapableBitNotSetInRdo => 0x03,
             DataEnterFailed::SourceUnableToEnterEprMode => 0x04,
             DataEnterFailed::EprCapableBitNotSetInPdo => 0x05,
+            DataEnterFailed::Reserved(value) => value,
         }
     }
 }
@@ -108,7 +116,7 @@ impl From<u8> for DataEnterFailed {
             0x03 => DataEnterFailed::EprCapableBitNotSetInRdo,
             0x04 => DataEnterFailed::SourceUnableToEnterEprMode,
             0x05 => DataEnterFailed::EprCapableBitNotSetInPdo,
-            _ => panic!("Cannot convert {} to DataEnterFailed", value), // Illegal values shall panic.
+            other => DataEnterFailed::Reserved(other),
         }
     }
 }

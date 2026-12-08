@@ -5,7 +5,7 @@
 
 use crate::dummy::{DUMMY_EPR_SOURCE_CAPS_CHUNK_0, DUMMY_EPR_SOURCE_CAPS_CHUNK_1};
 use crate::protocol_layer::message::data::Data;
-use crate::protocol_layer::message::data::epr_mode::Action;
+use crate::protocol_layer::message::data::epr_mode::{Action, DataEnterFailed};
 use crate::protocol_layer::message::data::request::PowerSource;
 use crate::protocol_layer::message::extended::Extended;
 use crate::protocol_layer::message::extended::chunked::{ChunkResult, ChunkedMessageAssembler};
@@ -169,4 +169,28 @@ fn test_epr_keep_alive() {
     } else {
         panic!("Expected ExtendedControl EprKeepAlive payload");
     }
+}
+
+#[test]
+fn truncated_frames_are_errors_not_panics() {
+    // Shorter than a message header.
+    assert!(Message::from_bytes(&[]).is_err());
+    assert!(Message::from_bytes(&[0x46]).is_err());
+    // An extended message whose frame ends before its extended header.
+    assert!(Message::from_bytes(&[0x46, 0xe2]).is_err());
+    assert!(Message::from_bytes(&[0x46, 0xe2, 0x00]).is_err());
+}
+
+#[test]
+fn an_undefined_epr_mode_action_is_kept_rather_than_panicking() {
+    // A captured EPR_Mode whose action byte (0x69) the specification does not define.
+    let message = Message::from_bytes(&[0xaa, 0x18, 0xd6, 0x35, 0x51, 0x69]).unwrap();
+    let Some(Payload::Data(Data::EprMode(mode))) = message.payload else {
+        panic!("EPR_Mode expected, got {:?}", message.payload);
+    };
+    assert_eq!(mode.action(), Action::Reserved(0x69));
+    assert_eq!(u8::from(Action::Reserved(0x69)), 0x69);
+    assert!(matches!(DataEnterFailed::from(0x42), DataEnterFailed::Reserved(0x42)));
+    // Formatting it, as a PD log does, must not panic either.
+    let _ = format!("{mode:?}");
 }

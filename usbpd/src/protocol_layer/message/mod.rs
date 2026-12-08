@@ -198,6 +198,12 @@ impl Message {
 
     /// Parse a message from a slice of bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, ParseError> {
+        if data.len() < 2 {
+            return Err(ParseError::InvalidLength {
+                expected: 2,
+                found: data.len(),
+            });
+        }
         let header = Header::from_bytes(&data[..2])?;
         let message = Self::new(header);
         let payload = &data[2..];
@@ -205,6 +211,13 @@ impl Message {
         match message.header.message_type() {
             MessageType::Control(_) => Ok(message),
             MessageType::Extended(message_type) => {
+                // A truncated frame may end before its extended header.
+                if payload.len() < 2 {
+                    return Err(ParseError::InvalidLength {
+                        expected: 4,
+                        found: data.len(),
+                    });
+                }
                 let ext_header = ExtendedHeader::from_bytes(payload);
                 let data_size = ext_header.data_size() as usize;
 
